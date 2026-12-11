@@ -1407,7 +1407,7 @@
 
               <!-- ============ CERTIFICADOS ============ -->
               <section id="rep-tab-certificados" class="space-y-6 hidden">
-                <p class="text-sm text-slate-500">Códigos de certificación del sistema y el alumno en cuya planilla de notas está cargado cada uno. Un código cargado a mano en Calificaciones aparece acá automáticamente. Los marcados con "Revisar" se vincularon solos pero conviene confirmarlos.</p>
+                <p class="text-sm text-slate-500">Códigos de certificación del sistema y el alumno en cuya planilla de notas está cargado cada uno. Un código cargado a mano en Calificaciones aparece acá automáticamente. Los marcados con "Revisar" se vincularon solos pero conviene confirmarlos. Debajo de cada certificado dudoso o sin vincular aparecen sugerencias (según nombre, correo y el año 2025-2026 en que el alumno rindió el práctico) para vincular con un clic.</p>
                 <div class="grid grid-cols-1 md:grid-cols-3 gap-4" id="rep-cert-kpis"></div>
                 <div class="rep-card p-6">
                   <div class="flex flex-col md:flex-row md:justify-between md:items-center gap-3 mb-4">
@@ -1419,6 +1419,7 @@
                       <select id="rep-cert-estado" class="border border-slate-300 rounded-lg px-3 py-1.5 text-sm bg-white">
                         <option value="all">Todos</option><option value="vinculado">Vinculados</option><option value="revisar">Para revisar</option><option value="sin">Sin vincular</option>
                       </select>
+                      <button onclick="repAutoLinkCerts()" class="rep-only-edit hidden px-4 py-1.5 rounded-lg text-sm font-semibold bg-blue-600 text-white" title="Busca el alumno de cada certificado sin vincular (nombre, correo y año 2025-2026 en que rindió)">Buscar vínculos</button>
                       <button onclick="repDownloadCertsCSV()" class="px-4 py-1.5 rounded-lg text-sm font-semibold bg-emerald-600 text-white">Descargar CSV</button>
                     </div>
                   </div>
@@ -2942,6 +2943,8 @@ if (db.cronogramas && Array.isArray(db.cronogramas)) {
 
         cancelEditSchool();
         saveDB();
+        if (esc && typeof syncToFirestore === 'function') syncToFirestore("escuelas", esc.id, esc);
+        if (adminUser && typeof syncToFirestore === 'function') syncToFirestore("usuarios", adminUser.id, adminUser);
         renderAll();
         showToast(`¡Escuela '${nombre}' y Administrador actualizados correctamente!`);
         return;
@@ -2965,14 +2968,20 @@ if (db.cronogramas && Array.isArray(db.cronogramas)) {
 
       // Crear cuenta escuela_admin de forma automÃ¡tica
       if (!db.usuarios) db.usuarios = [];
-      db.usuarios.push({
+      const nuevoAdmin = {
         id: "uid_admin_" + schoolId,
         nombre: adminNombre,
         apellido: "Administrador",
         email: adminEmail,
         rol: "escuela_admin",
         escuela_id: schoolId
-      });
+      };
+      db.usuarios.push(nuevoAdmin);
+      // Guardar en Firestore: si no, la próxima actualización en tiempo real la borra de la lista
+      if (typeof syncToFirestore === 'function') {
+        syncToFirestore("escuelas", schoolId, nuevaEscuela);
+        syncToFirestore("usuarios", nuevoAdmin.id, nuevoAdmin);
+      }
 
       // Reset formulario
       document.getElementById("addSchoolForm").reset();

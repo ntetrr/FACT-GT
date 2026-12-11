@@ -132,62 +132,87 @@ const RepCore = (() => {
     return out;
   }
 
-  // Vincula cada certificado con el registro (alumno + curso) del histórico.
-  // Devuelve [{...cert, historico_id|null, motivo}]
-  function matchCertificates(certs, records, idOf = docIdFor, keyOf = recordKey) {
-    const people = new Map();
-    records.forEach(s => {
-      const k = keyOf(s);
-      if (!people.has(k)) people.set(k, []);
-      people.get(k).push(s);
-    });
-    const plist = [...people.entries()].map(([k, recs]) => {
-      const p = recs[0];
-      return { k, recs, all: nameTokens(`${p.last_name} ${p.first_name}`), last: nameTokens(p.last_name),
-        full: nameTokens(`${p.last_name} ${p.first_name}`).sort().join(' '), hasId: !!p.id,
-        cert: recs.some(r => r.is_certified) };
-    });
-    const used = new Set();
-    return certs.map(cert => {
-      const ct = nameTokens(cert.nombre);
-      if (!ct.length) return { ...cert, historico_id: null, motivo: 'Nombre vacío' };
-      let best = 0, cands = [];
-      plist.forEach(p => {
-        if (!ct.some(t => p.last.some(x => tokEq(t, x)))) return;
-        const hit = ct.filter(t => p.all.some(x => tokEq(t, x))).length / ct.length;
-        if (hit > best + 1e-9) { best = hit; cands = [p]; } else if (Math.abs(hit - best) < 1e-9) cands.push(p);
+  // ---- Búsqueda de candidatos para un certificado (códigos 2025-2026) ----
+  // Combina: nombre (tolera letras perdidas por acentos rotos y nombre/apellido invertidos),
+  // correo del alumno, año en que certificó (último práctico calificado) y si figura aprobado.
+  function lev(a, b) {
+    if (Math.abs(a.length - b.length) > 2) return 9;
+    const d = Array.from({ length: a.length + 1 }, (_, i) => [i]);
+    for (let j = 1; j <= b.length; j++) d[0][j] = j;
+    for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++)
+      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    return d[a.length][b.length];
+  }
+  const nearTok = (t, x) => tokEq(t, x) || (t.length >= 5 && x.length >= 4 && lev(t, x) <= 1);
+  const certYearOf = r => { const lg = r.last_graded ? parseInt(String(r.last_graded).split('/')[2], 10) : null; return lg || (typeof r.year === 'number' ? r.year : null); };
+  const fullKey = r => nameTokens(`${r.last_name} ${r.first_name}`).sort().join(' ');
+  const prepCache = new WeakMap();
+  function prep(r) {
+    let p = prepCache.get(r);
+    if (!p) {
+      p = { all: nameTokens(`${r.last_name} ${r.first_name}`), last: nameTokens(r.last_name),
+        mail: norm(String(r.email || '').split('@')[0]).replace(/[^a-z]/g, '') };
+      prepCache.set(r, p);
+    }
+    return p;
+  }
+  function certCandidates(cert, records) {
+    const ct = nameTokens(cert.nombre);
+    if (!ct.length) return [];
+    const cy = cert.fecha ? parseInt(String(cert.fecha).slice(0, 4), 10) : null;
+    const out = [];
+    records.forEach(r => {
+      const p = prep(r);
+      let byName = 0, byMail = 0, surname = false;
+      ct.forEach(t => {
+        if (p.all.some(x => nearTok(t, x))) { byName++; if (p.last.some(x => nearTok(t, x))) surname = true; }
+        else if (t.length >= 4 && p.mail.includes(t.toLowerCase())) { byMail++; surname = true; }
       });
-      const notes = [];
-      if (best < 0.66 || !cands.length) {
-        // Segunda pasada: nombre y apellido cargados al revés en Moodle (todas las palabras coinciden)
-        cands = plist.filter(p => ct.length >= 2 && ct.every(t => p.all.some(x => tokEq(t, x))));
-        if (!cands.length) return { ...cert, historico_id: null, motivo: 'No se encontró en el histórico' };
-        best = 1;
-        notes.push('en el histórico el nombre y el apellido están invertidos');
+      const nameScore = (byName + byMail) / ct.length;
+      if (!surname || nameScore < 0.3) return;
+      const why = [byName === ct.length ? 'nombre completo' : `nombre ${byName}/${ct.length}`];
+      if (byMail) why.push('coincide el correo');
+      let score = nameScore;
+      if (r.is_certified) score += 0.2;
+      else if (['puede_recuperar_prac', 'debe_rendir_prac'].includes(r.status)) { score += 0.05; why.push('solo le faltaba el práctico'); }
+      else why.push('no figura aprobado');
+      const ry = certYearOf(r);
+      if (cy && ry) {
+        if (ry === cy) { score += 0.3; why.push(r.is_certified ? `certificó en ${ry}` : `último examen ${ry}`); }
+        else if (Math.abs(ry - cy) === 1) { score += 0.15; why.push(r.is_certified ? `certificó en ${ry}` : `último examen ${ry}`); }
+        else if (ry < 2025) { score -= 0.3; why.push(`último examen ${ry} (antes de 2025)`); }
       }
-      if (new Set(cands.map(p => p.full)).size > 1) notes.push('había otro alumno con nombre parecido');
-      if (cands.length > 1 && cands.some(p => p.cert)) cands = cands.filter(p => p.cert);
-      if (cands.length > 1 && cands.some(p => p.hasId)) cands = cands.filter(p => p.hasId);
-      if (cands.length > 1 && new Set(cands.map(p => p.full)).size > 1) {
-        return { ...cert, historico_id: null, motivo: 'Varios alumnos posibles: ' + cands.map(p => `${p.recs[0].name} (${p.recs[0].inst})`).join(' / ') };
-      }
-      const recs = cands.flatMap(p => p.recs);
-      const year = cert.fecha ? parseInt(cert.fecha.slice(0, 4), 10) : null;
-      const certRecs = recs.filter(r => r.is_certified);
-      const pool = certRecs.filter(r => !used.has(idOf(r)));
-      const pickFrom = pool.length ? pool : (certRecs.length ? certRecs : recs);
-      const byYear = [...pickFrom].sort((a, b) => String(a.year).localeCompare(String(b.year)) || /avanzado/i.test(a.level) - /avanzado/i.test(b.level));
-      let pick = year ? byYear.find(r => r.year === year) : null;
-      if (!pick && year) pick = [...byYear].reverse().find(r => typeof r.year === 'number' && r.year <= year);
-      if (!pick) pick = byYear[0];
-      const id = idOf(pick);
-      used.add(id);
-      if (!pick.is_certified) notes.push(`en el histórico figura como "${STATUS_LABELS[pick.status] || pick.status}"`);
-      if (year && pick.year !== year && recs.some(r => r.year === year)) notes.push(`el alumno también tiene un curso en ${year}`);
-      return { ...cert, historico_id: id, motivo: notes.length ? 'Revisar: ' + notes.join('; ') : '' };
+      out.push({ r, score, nameScore, why });
     });
+    out.sort((a, b) => b.score - a.score);
+    return out;
+  }
+  // Mejor candidato y nivel de confianza (alta / media / baja). used: ids ya asignados a otro código
+  function bestCandidate(cs, idOf, keyOf, used) {
+    if (!cs.length) return null;
+    const top = cs[0];
+    const same = x => keyOf(x.r) === keyOf(top.r) || fullKey(x.r) === fullKey(top.r);
+    const pick = cs.find(x => same(x) && x.score >= top.score - 0.2 && !(used && used.has(idOf(x.r)))) || top;
+    const rival = cs.find(x => !same(x));
+    const close = !!(rival && rival.score > pick.score - 0.15);
+    const conf = pick.nameScore < 0.6 ? 'baja' : (close || pick.score < 1.0 || !(pick.r.is_certified)) ? 'media' : 'alta';
+    const notes = [];
+    if (close) notes.push(`también podría ser ${rival.r.first_name} ${rival.r.last_name} (${rival.r.inst})`);
+    if (!pick.r.is_certified) notes.push(`figura como "${STATUS_LABELS[pick.r.status] || pick.r.status}"`);
+    return { ...pick, conf, notes };
   }
 
+  // Vincula cada certificado con un registro (alumno + curso). Devuelve [{...cert, historico_id|null, motivo, conf}]
+  function matchCertificates(certs, records, idOf = docIdFor, keyOf = recordKey) {
+    const used = new Set();
+    return certs.map(cert => {
+      const b = bestCandidate(certCandidates(cert, records), idOf, keyOf, used);
+      if (!b) return { ...cert, historico_id: null, motivo: 'No se encontró ningún alumno parecido', conf: null };
+      if (b.conf === 'baja') return { ...cert, historico_id: null, motivo: `Posible: ${b.r.first_name} ${b.r.last_name} (${b.why.join(', ')})`, conf: 'baja' };
+      used.add(idOf(b.r));
+      return { ...cert, historico_id: idOf(b.r), conf: b.conf, motivo: b.conf === 'alta' ? '' : 'Revisar: ' + b.why.concat(b.notes).join('; ') };
+    });
+  }
 
   // ---- Reglas de aprobación (idénticas al procesador de Moodle; validadas con los 735 registros) ----
   // Python-style round (half to even)
@@ -344,7 +369,7 @@ const RepCore = (() => {
   }
 
   return { STATUS_LABELS, RECUP_GROUPS, parseReportHtml, fixMojibake, computeStatus, pyRound, schoolNumber, instNumber, levelFor, tipoCurso,
-    califFirma, histToCalifNotas, recordFromSystem, personKey, todayIso, MOD_BASICO, MOD_AVANZADO, norm, nameTokens, tokEq, recordKey, docIdFor, schoolIdFor,
+    califFirma, histToCalifNotas, recordFromSystem, certCandidates, bestCandidate, personKey, todayIso, MOD_BASICO, MOD_AVANZADO, norm, nameTokens, tokEq, recordKey, docIdFor, schoolIdFor,
     dmyToIso, isoToDmy, applyPeriod, toFirestoreDoc, fromFirestoreDoc, parseCertRows, matchCertificates };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = RepCore;
@@ -460,6 +485,71 @@ function repRecalc(calif) {
 }
 const repBlank = v => v === null || v === undefined || v === '';
 
+// ---- Escuelas faltantes ----
+// Número de escuela (ET2 -> "2") de un alumno, por su registro histórico o su curso
+function repEstSchoolNumber(e) {
+  const h = e.historico_id && REP.hist.get(e.historico_id);
+  if (h) return RepCore.instNumber(h.inst);
+  const m = /^ET(\d+)\b/.exec(String(e.curso_nivel || ''));
+  return m ? m[1] : null;
+}
+const REP_CITY = { 1: 'Campana', 2: 'Zárate', 4: 'Zárate' };
+function repNewSchool(id, n) {
+  return {
+    id, nombre: `ET${n} de ${REP_CITY[n] || 'Zárate'}`, direccion: '',
+    contacto_enlace: { nombre: '', email: '', telefono: '' }, transporte_coordinado: false,
+    comedor_default: { desayuno: false, almuerzo: false, merienda: false }, turnos_habilitados: ['Mañana', 'Tarde'],
+    creado_en: new Date().toISOString(), restaurada: true
+  };
+}
+// Escuelas que faltan: (a) alumnos cuya escuela ya no está en la lista y
+// (b) instituciones del histórico sin escuela con ese número
+function repMissingSchools() {
+  const D = repDb();
+  const escs = D.escuelas || [];
+  if (!escs.length) return [];
+  const ids = new Set(escs.map(e => e && e.id));
+  const out = new Map();
+  (D.estudiantes || []).forEach(e => {
+    if (!e || !e.escuela_id || ids.has(e.escuela_id)) return;
+    const o = out.get(e.escuela_id) || { id: e.escuela_id, n: null, alumnos: 0 };
+    o.alumnos++; o.n = o.n || repEstSchoolNumber(e);
+    out.set(e.escuela_id, o);
+  });
+  const nums = new Set(escs.map(e => RepCore.schoolNumber(e)).concat([...out.values()].map(o => o.n)));
+  repPendingHist().forEach(h => {
+    const n = RepCore.instNumber(h.inst);
+    if (!n || nums.has(n)) return;
+    const id = 'est' + n;
+    const o = out.get(id) || { id, n, alumnos: 0, pendientes: 0 };
+    o.pendientes = (o.pendientes || 0) + 1;
+    out.set(id, o);
+  });
+  return [...out.values()].filter(o => o.n);
+}
+async function repRestoreSchools() {
+  if (!repCanEdit()) return;
+  const fs = repFs(); if (!fs) return repToast('⚠️ Sin conexión con Firebase.');
+  await repLoad();
+  const miss = repMissingSchools();
+  if (!miss.length) return repToast('✅ No falta ninguna escuela.');
+  if (!confirm('Se van a crear estas escuelas con sus alumnos:\n\n' + miss.map(o => `• ET${o.n} de ${REP_CITY[o.n] || 'Zárate'}: ${o.alumnos ? o.alumnos + ' alumnos ya cargados' : ''}${o.pendientes ? (o.alumnos ? ', ' : '') + o.pendientes + ' registros del histórico' : ''}`).join('\n') + '\n\nDespués podés editar nombre, dirección y administrador en Gestión Escuelas. ¿Continuar?')) return;
+  const D = repDb();
+  try {
+    const batch = fs.batch();
+    miss.forEach(o => {
+      const esc = repNewSchool(o.id, o.n);
+      if (!D.escuelas.some(e => e.id === esc.id)) D.escuelas.push(esc);
+      batch.set(fs.collection('escuelas').doc(esc.id), esc, { merge: true });
+    });
+    await batch.commit();
+    if (typeof saveDB === 'function') saveDB();
+    repToast(`🏫 ${miss.length} escuela(s) restaurada(s).`);
+    if (typeof renderAll === 'function') renderAll();
+    if (repPendingHist().length) await repIntegrateHistorico(); else repRender();
+  } catch (err) { repToast('⚠️ No se pudo guardar: ' + err.message); }
+}
+
 // Carga cada registro del archivo histórico como alumno del sistema (con sus notas y su
 // certificado), en la escuela que corresponde. Si el alumno ya estaba cargado en el ciclo
 // actual se lo vincula sin duplicarlo y solo se completan las notas vacías.
@@ -479,6 +569,7 @@ async function repIntegrateHistorico() {
     const cands = (D.escuelas || []).filter(e => e && RepCore.schoolNumber(e) === n);
     if (cands.length === 1) schoolOf[n] = cands[0]; else missing.push(`${pending.find(h => RepCore.instNumber(h.inst) === n).inst} (${cands.length ? 'hay más de una escuela con ese número' : 'no hay ninguna escuela con ese número'})`);
   });
+  if (missing.length && repMissingSchools().length) return repRestoreSchools();
   if (missing.length) return alert('No se pudo asignar escuela para:\n- ' + missing.join('\n- ') + '\n\nRevisá en Gestión Escuelas que cada escuela tenga su número en el nombre (ej. "Técnica 2 (Zárate)").');
 
   const key = (a, n) => RepCore.nameTokens(`${a} ${n}`).sort().join(' ');
@@ -676,6 +767,53 @@ async function repLinkCert(codigo, estId) {
   } catch (err) { repToast('⚠️ No se pudo guardar: ' + err.message); }
 }
 
+// Sugerencias para un certificado: alumnos/cursos que podrían ser, con el motivo
+// (los códigos son de 2025-2026: pesa el año en que el alumno rindió el práctico).
+function repCertSuggest(c, limit = 3) {
+  const free = REP.all.filter(s => !s.cert_code || s.cert_code === c.codigo);
+  const cs = RepCore.certCandidates(c, free);
+  const cy = String(c.fecha || '').slice(0, 4);
+  const sameYear = r => String(r.last_graded || '').slice(-4) === cy;
+  const seen = new Set();
+  return cs.filter(x => !seen.has(x.r._doc) && seen.add(x.r._doc)).slice(0, limit).map(x => ({
+    ...x, conf: x.nameScore < 0.6 ? 'baja' : x.score >= 1.0 && x.r.is_certified && sameYear(x.r) ? 'alta' : 'media' }));
+}
+
+// Busca vínculo para todos los certificados sin alumno y aplica los de confianza alta/media
+async function repAutoLinkCerts() {
+  if (!repCanEdit()) return;
+  const fs = repFs(); if (!fs) return repToast('⚠️ Sin conexión con Firebase.');
+  repBuild();
+  const pend = repCertRows().filter(r => !r.s && REP.certs.includes(r.c)).map(r => r.c)
+    .sort((a, b) => String(a.codigo).localeCompare(String(b.codigo)));
+  if (!pend.length) return repToast('✅ Todos los certificados ya están vinculados.');
+  const free = REP.all.filter(s => !s.cert_code);
+  const res = RepCore.matchCertificates(pend, free, s => s._doc, s => s._key);
+  const byId = new Map(REP.all.map(s => [s._doc, s]));
+  const ok = res.filter(c => c.historico_id);
+  if (!ok.length) return repToast('No se encontraron vínculos seguros. Revisá las sugerencias de cada certificado.');
+  const lines = ok.map(c => { const s = byId.get(c.historico_id); return `• ${c.codigo} ${c.nombre} → ${s.last_name}, ${s.first_name} (${s.inst}, ${s.level} ${s.year})${c.conf === 'alta' ? '' : ' [revisar]'}`; });
+  if (!confirm(`Se encontraron ${ok.length} de ${pend.length} vínculos:\n\n${lines.join('\n')}\n\nSe cargará el código en la planilla de cada alumno. ¿Aplicar?`)) return;
+  const D = repDb();
+  const now = new Date().toISOString();
+  try {
+    const batch = fs.batch();
+    ok.forEach(c => {
+      const calif = D.calificaciones[c.historico_id] || (D.calificaciones[c.historico_id] = repNewCalif(c.historico_id));
+      calif.num_certificado = c.codigo;
+      if (repBlank(calif.fecha_certificacion) && c.fecha) calif.fecha_certificacion = c.fecha;
+      batch.set(fs.collection('calificaciones').doc(c.historico_id), JSON.parse(JSON.stringify(calif)), { merge: true });
+      const upd = { estudiante_id: c.historico_id, vinculo: 'auto', motivo: c.motivo || '', actualizado_en: now };
+      batch.set(fs.collection('certificados').doc(c.id), upd, { merge: true });
+      Object.assign(REP.certs.find(x => x.codigo === c.codigo), upd);
+    });
+    await batch.commit();
+    if (typeof saveDB === 'function') saveDB();
+    repToast(`🔗 ${ok.length} certificados vinculados.`);
+    repRender();
+  } catch (err) { repToast('⚠️ No se pudo guardar: ' + err.message); }
+}
+
 // Alumno del sistema al que corresponde un certificado del registro
 function repCertStudentId(c) {
   const D = repDb();
@@ -799,10 +937,13 @@ function repRender() {
   repInitPeriod();
   repBuild();
   const pend = REP.loaded ? repPendingHist().length : 0;
+  const miss = REP.loaded ? repMissingSchools() : [];
   const banner = rp$('pending');
   if (banner) {
-    banner.classList.toggle('hidden', !pend);
-    if (pend) banner.innerHTML = `<b>${pend} registros del archivo histórico de Moodle todavía no están cargados como alumnos del sistema.</b> ` +
+    banner.classList.toggle('hidden', !pend && !miss.length);
+    if (miss.length) banner.innerHTML = `<b>Falta${miss.length > 1 ? 'n' : ''} en la lista de escuelas: ${miss.map(o => `ET${o.n} (${(o.alumnos || 0) + (o.pendientes || 0)} alumnos/cursos)`).join(', ')}.</b> ` +
+      (repCanEdit() ? `<button onclick="repRestoreSchools()" class="ml-2 px-3 py-1 rounded-lg bg-amber-600 text-white text-xs font-semibold">Restaurar escuela${miss.length > 1 ? 's' : ''} y alumnos</button>` : 'El Coordinador General debe restaurarlas.');
+    else if (pend) banner.innerHTML = `<b>${pend} registros del archivo histórico de Moodle todavía no están cargados como alumnos del sistema.</b> ` +
       (repCanEdit() ? `<button onclick="repIntegrateHistorico()" class="ml-2 px-3 py-1 rounded-lg bg-amber-600 text-white text-xs font-semibold">Integrar al sistema</button>` : 'El Coordinador General debe integrarlos.');
   }
   if (REP.error) { status.innerHTML = repEsc(REP.error); status.classList.remove('hidden'); }
@@ -1354,7 +1495,19 @@ function repRenderCerts() {
         <td class="px-3 py-2">${s ? `${repEsc(s.inst)}<div class="text-xs text-slate-400">${repEsc(s.level)} (${repEsc(s.year)})${s.origen === 'historico' ? ' · histórico' : ''}</div>` : '—'}</td>
         ${edit ? `<td class="px-3 py-2 text-center no-print whitespace-nowrap"><button data-link="${repEsc(c.codigo)}" class="px-3 py-1 text-xs font-semibold rounded-lg bg-blue-100 text-blue-700">${s ? 'Cambiar' : 'Vincular'}</button>
           ${s ? `<button data-unlink="${repEsc(c.codigo)}" class="ml-1 px-3 py-1 text-xs font-semibold rounded-lg bg-rose-100 text-rose-700">Quitar</button>` : ''}</td>` : ''}</tr>`;
-      if (REP.linking !== c.codigo) return row;
+      const sug = (!s || c.motivo) && REP.linking !== c.codigo ? repCertSuggest(c).filter(x => !s || (x.r._doc !== s._doc && x.conf !== 'baja')) : [];
+      const sugRow = sug.length ? `<tr class="bg-amber-50/60"><td></td><td colspan="${edit ? 5 : 4}" class="px-3 pb-3 pt-0">
+        <div class="text-xs font-semibold text-slate-500 mb-1">${s ? 'Otras posibilidades' : 'Sugerencias'}:</div>
+        ${sug.map(x => `<div class="flex flex-wrap items-center gap-2 text-sm py-0.5">
+          <span class="rep-badge ${x.conf === 'alta' ? 'bg-emerald-100 text-emerald-700' : x.conf === 'media' ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-600'}">${x.conf}</span>
+          <a href="javascript:void(0)" class="font-semibold text-blue-700 hover:underline" data-show="${repEsc(x.r._key)}">${repEsc(x.r.last_name)}, ${repEsc(x.r.first_name)}</a>
+          <span class="text-slate-500">${repEsc(x.r.inst)} · ${repEsc(x.r.level)} (${repEsc(x.r.year)})</span> ${repBadge(x.r.status)}
+          <span class="text-xs text-slate-500">${repEsc(x.why.join(' · '))}</span>
+          ${edit ? `<button data-pick-sug="${repEsc(c.codigo)}" data-est="${repEsc(x.r._doc)}" class="px-2 py-0.5 text-xs font-semibold rounded-lg bg-blue-600 text-white no-print">Vincular</button>` : ''}
+        </div>`).join('')}
+        ${edit && s && c.motivo ? `<button data-confirm="${repEsc(c.codigo)}" data-est="${repEsc(s._doc)}" class="mt-1 px-2 py-0.5 text-xs font-semibold rounded-lg bg-emerald-600 text-white no-print">El vínculo actual es correcto</button>` : ''}
+      </td></tr>` : (edit && s && c.motivo && REP.linking !== c.codigo ? `<tr class="bg-amber-50/60"><td></td><td colspan="5" class="px-3 pb-2 pt-0"><button data-confirm="${repEsc(c.codigo)}" data-est="${repEsc(s._doc)}" class="px-2 py-0.5 text-xs font-semibold rounded-lg bg-emerald-600 text-white no-print">El vínculo actual es correcto</button></td></tr>` : '');
+      if (REP.linking !== c.codigo) return row + sugRow;
       return row + `<tr class="bg-blue-50 no-print"><td colspan="6" class="px-3 py-3">
         <div class="text-xs text-slate-600 mb-2">Buscá el alumno al que corresponde <b>${repEsc(c.codigo)}</b> (${repEsc(c.nombre)}):</div>
         <input id="rep-link-q" type="search" class="w-full border border-slate-300 rounded-lg px-3 py-1.5 text-sm" placeholder="Apellido, nombre, correo…" value="${repEsc(RepCore.nameTokens(c.nombre).slice(0, 1).join(' ').toLowerCase())}">
@@ -1363,6 +1516,8 @@ function repRenderCerts() {
 
   document.querySelectorAll('#rep-cert-table [data-show]').forEach(a => a.onclick = () => { repSetTab('alumno'); repShowStudent(a.dataset.show); });
   document.querySelectorAll('#rep-cert-table [data-link]').forEach(b => b.onclick = () => { REP.linking = REP.linking === b.dataset.link ? null : b.dataset.link; repRenderCerts(); });
+  document.querySelectorAll('#rep-cert-table [data-pick-sug]').forEach(b => b.onclick = () => repLinkCert(b.dataset.pickSug, b.dataset.est));
+  document.querySelectorAll('#rep-cert-table [data-confirm]').forEach(b => b.onclick = () => repLinkCert(b.dataset.confirm, b.dataset.est));
   document.querySelectorAll('#rep-cert-table [data-unlink]').forEach(b => b.onclick = () => { if (confirm('¿Quitar el vínculo de este certificado?')) repLinkCert(b.dataset.unlink, null); });
   const q = rp$('link-q');
   if (q) {
