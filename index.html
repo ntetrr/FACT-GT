@@ -31,6 +31,7 @@
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
   <script src="js/firebase-config.js"></script>
+  <script src="js/reportes.js"></script>
   <script>
     tailwind.config = {
       darkMode: 'class',
@@ -373,6 +374,14 @@
           <div class="flex-1 flex justify-between items-center">
             <span>Calificaciones Docente</span>
             <span class="text-[10px] bg-emerald-500/10 text-emerald-400 px-2 py-0.5 rounded-full font-bold uppercase tracking-wider hidden md:inline" id="role-badge-calificaciones">Docente</span>
+          </div>
+        </a>
+
+        <a href="javascript:void(0)" onclick="switchTab('reportes')" id="nav-reportes" class="flex items-center space-x-3 px-4 py-3 rounded-xl transition duration-150 text-slate-400 hover:text-white hover:bg-slate-800/40">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"></path></svg>
+          <div class="flex-1 flex justify-between items-center">
+            <span>Reportes Históricos</span>
+            <span class="text-[10px] bg-brand-500/10 text-brand-500 px-2 py-0.5 rounded-full font-bold uppercase tracking-wider hidden md:inline">Coordinador</span>
           </div>
         </a>
 
@@ -1188,6 +1197,241 @@
           </div>
         </div>
 
+        <!-- REPORTES HISTÓRICOS (réplica del Dashboard de Certificaciones) -->
+        <div id="content-reportes" class="hidden space-y-4">
+          <div class="rep-root">
+            <div class="rep-header no-print-keep">
+              <div class="flex flex-col xl:flex-row justify-between xl:items-center gap-4">
+                <div class="flex items-center gap-3">
+                  <div class="bg-blue-600 px-3 py-2 rounded-lg font-bold tracking-wider text-white">FESTO</div>
+                  <div>
+                    <h2 class="text-xl font-bold text-white">Dashboard de Certificaciones</h2>
+                    <p class="text-xs text-slate-400" id="rep-subtitle"></p>
+                  </div>
+                </div>
+                <div class="flex flex-wrap items-center gap-3 no-print">
+                  <label class="text-sm text-slate-300">Escuela
+                    <select id="rep-school-select" class="rep-dark-input ml-1"></select>
+                  </label>
+                  <label class="text-sm text-slate-300" id="rep-level-wrap">Curso
+                    <select id="rep-level-select" class="rep-dark-input ml-1"></select>
+                  </label>
+                  <label class="text-sm text-slate-300" id="rep-view-wrap">Ver
+                    <select id="rep-view-select" class="rep-dark-input ml-1"></select>
+                  </label>
+                  <span class="text-sm text-slate-300" id="rep-period-wrap">Período
+                    <input type="date" id="rep-from" class="rep-dark-input ml-1" min="2000-01-01" max="2100-12-31"> –
+                    <input type="date" id="rep-to" class="rep-dark-input" min="2000-01-01" max="2100-12-31">
+                  </span>
+                </div>
+              </div>
+              <div class="flex flex-wrap items-center justify-between gap-3 mt-4">
+                <nav class="flex flex-wrap gap-2 no-print">
+                  <button class="rep-tab active" data-tab="resumen">Resumen</button>
+                  <button class="rep-tab" data-tab="evolucion">Evolución por año</button>
+                  <button class="rep-tab" data-tab="nomina">Nómina del período</button>
+                  <button class="rep-tab" data-tab="tipos">Básico / Avanzado</button>
+                  <button class="rep-tab" data-tab="recup">Recuperatorios</button>
+                  <button class="rep-tab" data-tab="alumno">Buscar alumno</button>
+                  <button class="rep-tab" data-tab="certificados">Certificados</button>
+                </nav>
+                <div class="flex flex-wrap gap-2 no-print">
+                  <button onclick="repImportReport()" class="rep-only-edit hidden bg-slate-700 hover:bg-slate-600 text-white px-3 py-1.5 rounded-lg text-xs font-semibold">Importar reporte (.html)</button>
+                  <button onclick="repImportCertificates()" class="rep-only-edit hidden bg-amber-600 hover:bg-amber-700 text-white px-3 py-1.5 rounded-lg text-xs font-semibold">Importar certificados (.xlsx)</button>
+                  <button onclick="repLoad(true)" class="bg-slate-700 hover:bg-slate-600 text-white px-3 py-1.5 rounded-lg text-xs font-semibold">Actualizar</button>
+                  <button onclick="repPrint()" class="bg-blue-600 hover:bg-blue-700 text-white px-3 py-1.5 rounded-lg text-xs font-semibold">Imprimir / PDF</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="rep-main">
+              <div id="rep-status" class="rep-card p-6 text-slate-600 text-sm">Cargando datos históricos...</div>
+              <div id="rep-body" class="hidden space-y-6">
+
+              <!-- ============ RESUMEN ============ -->
+              <section id="rep-tab-resumen" class="space-y-6">
+                <p id="rep-scope-note" class="text-sm text-slate-500"></p>
+                <div class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-4" id="rep-kpis"></div>
+                <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                  <div class="rep-card p-6">
+                    <h3 class="text-lg font-bold mb-1">Embudo de avance</h3>
+                    <p class="text-xs text-slate-500 mb-3">Cuántos alumnos llegan a cada etapa</p>
+                    <div class="relative h-72"><canvas id="rep-chart-funnel"></canvas></div>
+                  </div>
+                  <div class="rep-card p-6">
+                    <h3 class="text-lg font-bold mb-1">¿Dónde quedaron los que no aprobaron?</h3>
+                    <p class="text-xs text-slate-500 mb-3">Situación de los alumnos no certificados</p>
+                    <div class="relative h-72"><canvas id="rep-chart-status"></canvas></div>
+                  </div>
+                </div>
+                <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                  <div class="rep-card p-6 lg:col-span-2">
+                    <h3 class="text-lg font-bold mb-1">Resultado por módulo teórico</h3>
+                    <p class="text-xs text-slate-500 mb-3">Sobre los alumnos que participaron (aprobación de módulo: nota final &ge; 60, el recuperatorio reemplaza la nota)</p>
+                    <div class="relative h-72"><canvas id="rep-chart-modules"></canvas></div>
+                  </div>
+                  <div class="rep-card p-6">
+                    <h3 class="text-lg font-bold mb-3">Motivos de desaprobación</h3>
+                    <div id="rep-reasons-list" class="space-y-2 text-sm"></div>
+                  </div>
+                </div>
+                <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                  <div class="rep-card p-6">
+                    <h3 class="text-lg font-bold mb-3">Distribución de notas finales</h3>
+                    <div class="relative h-64"><canvas id="rep-chart-grades"></canvas></div>
+                  </div>
+                  <div class="rep-card p-6 lg:col-span-2">
+                    <h3 class="text-lg font-bold mb-1">Promedios: certificados vs. no certificados</h3>
+                    <p class="text-xs text-slate-500 mb-3">Solo alumnos que participaron</p>
+                    <div class="relative h-64"><canvas id="rep-chart-cohorts"></canvas></div>
+                  </div>
+                </div>
+                <div class="rep-card p-6">
+                  <div class="flex flex-col sm:flex-row justify-between sm:items-center gap-2 mb-4">
+                    <h3 class="text-lg font-bold">Detalle por institución</h3>
+                    <div class="no-print space-x-2">
+                      <button onclick="repSetAllSchools(true)" class="px-3 py-1.5 text-xs font-semibold rounded-lg bg-emerald-600 text-white">Activar todas</button>
+                      <button onclick="repSetAllSchools(false)" class="px-3 py-1.5 text-xs font-semibold rounded-lg bg-rose-600 text-white">Pausar todas</button>
+                    </div>
+                  </div>
+                  <div class="overflow-x-auto">
+                    <table class="w-full text-sm">
+                      <thead><tr class="bg-slate-900 text-white text-xs uppercase">
+                        <th class="px-3 py-2 text-left">Institución</th><th class="px-3 py-2">Inscriptos</th><th class="px-3 py-2">Participaron</th>
+                        <th class="px-3 py-2">Aprob. teórico</th><th class="px-3 py-2">Pueden aprobar</th><th class="px-3 py-2">Sin posibilidad</th><th class="px-3 py-2">Certificados</th>
+                        <th class="px-3 py-2">Nota prom.</th><th class="px-3 py-2 no-print">Acción</th>
+                      </tr></thead>
+                      <tbody id="rep-schools-tbody" class="divide-y"></tbody>
+                    </table>
+                  </div>
+                </div>
+              </section>
+
+              <!-- ============ EVOLUCIÓN ============ -->
+              <section id="rep-tab-evolucion" class="space-y-6 hidden">
+                <p class="text-sm text-slate-500">Cada alumno se cuenta en el año en que se inscribió al curso (cohorte). Filtrado por el curso seleccionado.</p>
+                <div class="rep-card p-6">
+                  <h3 class="text-lg font-bold mb-3">Evolución año por año</h3>
+                  <div class="relative h-80"><canvas id="rep-chart-years"></canvas></div>
+                </div>
+                <div class="rep-card p-6 overflow-x-auto">
+                  <table class="w-full text-sm" id="rep-years-table"></table>
+                </div>
+                <div class="rep-card p-6">
+                  <div class="flex flex-col md:flex-row md:justify-between md:items-center gap-3 mb-1">
+                    <h3 class="text-lg font-bold">Evolución mes a mes</h3>
+                    <label class="text-sm text-slate-600 no-print">Año
+                      <select id="rep-month-year" class="ml-1 border border-slate-300 rounded-lg px-3 py-1.5 text-sm bg-white"></select>
+                    </label>
+                  </div>
+                  <p class="text-xs text-slate-500 mb-3">Actividad de cada mes según los logs: cada alumno se cuenta una vez por mes en cada columna, en el mes en que ocurrió lo que se cuenta. "Certificados" = alumnos aprobados cuya práctica se calificó ese mes. Líneas (eje derecho): <b>% aprobó teórico</b> = de los que rindieron evaluación teórica ese mes, cuántos aprobaron el teórico (con su nota actual, incluidos recuperatorios posteriores); <b>% aprobó práctica</b> = de las prácticas calificadas ese mes, cuántas quedaron aprobadas; <b>% certificados acumulado</b> = certificados del año hasta ese mes sobre los alumnos que rindieron teórico en el año hasta ese mes. Tocá una barra del gráfico anual para ver sus meses.</p>
+                  <div class="relative h-80"><canvas id="rep-chart-months"></canvas></div>
+                  <div class="overflow-x-auto mt-4"><table class="w-full text-sm" id="rep-months-table"></table></div>
+                </div>
+              </section>
+
+              <!-- ============ NÓMINA ============ -->
+              <section id="rep-tab-nomina" class="space-y-6 hidden">
+                <div class="rep-card p-6">
+                  <div class="flex flex-col sm:flex-row justify-between sm:items-center gap-3">
+                    <div>
+                      <h3 class="text-lg font-bold">Nómina de aprobados por escuela</h3>
+                      <p class="text-sm text-slate-500" id="rep-nomina-sub"></p>
+                    </div>
+                    <div class="no-print flex gap-2">
+                      <button onclick="repDownloadNominaCSV()" class="px-4 py-1.5 rounded-lg text-sm font-semibold bg-emerald-600 text-white">Descargar CSV</button>
+                      <button onclick="repPrint()" class="px-4 py-1.5 rounded-lg text-sm font-semibold bg-blue-600 text-white">Imprimir nómina</button>
+                    </div>
+                  </div>
+                </div>
+                <div id="rep-nomina-body" class="space-y-6"></div>
+              </section>
+
+              <!-- ============ BÁSICO / AVANZADO ============ -->
+              <section id="rep-tab-tipos" class="space-y-6 hidden">
+                <p class="text-sm text-slate-500" id="rep-tipos-note"></p>
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-4" id="rep-tipos-kpis"></div>
+                <div class="rep-card p-6 overflow-x-auto">
+                  <h3 class="text-lg font-bold mb-3">Por escuela</h3>
+                  <table class="w-full text-sm" id="rep-tipos-schools"></table>
+                </div>
+                <div class="rep-card p-6">
+                  <h3 class="text-lg font-bold mb-1">Evolución por año</h3>
+                  <p class="text-xs text-slate-500 mb-3">Cada alumno se cuenta en el año en que se inscribió a cada curso (cohorte).</p>
+                  <div class="relative h-80"><canvas id="rep-chart-tipos"></canvas></div>
+                  <div class="overflow-x-auto mt-4"><table class="w-full text-sm" id="rep-tipos-years"></table></div>
+                </div>
+                <div class="rep-card p-6 overflow-x-auto">
+                  <div class="flex flex-col md:flex-row md:justify-between md:items-center gap-3 mb-3">
+                    <h3 class="text-lg font-bold">Por escuela y año</h3>
+                    <label class="text-sm text-slate-600 no-print">Escuela
+                      <select id="rep-tipos-school" class="ml-1 border border-slate-300 rounded-lg px-3 py-1.5 text-sm bg-white"></select>
+                    </label>
+                  </div>
+                  <table class="w-full text-sm" id="rep-tipos-school-years"></table>
+                </div>
+              </section>
+
+              <!-- ============ RECUPERATORIOS ============ -->
+              <section id="rep-tab-recup" class="space-y-6 hidden">
+                <p class="text-sm text-slate-500" id="rep-recup-note"></p>
+                <div class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-4" id="rep-recup-kpis"></div>
+                <div class="rep-card p-6 overflow-x-auto">
+                  <h3 class="text-lg font-bold mb-1">Por escuela</h3>
+                  <p class="text-xs text-slate-500 mb-3">Hacé clic en una tarjeta para filtrar por situación, o en una fila para ver los alumnos de esa escuela.</p>
+                  <table class="w-full text-sm" id="rep-recup-schools"></table>
+                </div>
+                <div class="rep-card p-6">
+                  <div class="flex flex-col md:flex-row md:justify-between md:items-center gap-3 mb-4">
+                    <h3 class="text-lg font-bold" id="rep-recup-list-title">Alumnos</h3>
+                    <div class="no-print flex flex-wrap gap-2">
+                      <select id="rep-recup-group" class="border border-slate-300 rounded-lg px-3 py-1.5 text-sm bg-white"></select>
+                      <select id="rep-recup-school" class="border border-slate-300 rounded-lg px-3 py-1.5 text-sm bg-white"></select>
+                      <button onclick="repDownloadRecupCSV()" class="px-4 py-1.5 rounded-lg text-sm font-semibold bg-emerald-600 text-white">Descargar CSV</button>
+                      <button onclick="repPrint()" class="px-4 py-1.5 rounded-lg text-sm font-semibold bg-blue-600 text-white">Imprimir</button>
+                    </div>
+                  </div>
+                  <div class="overflow-x-auto"><table class="w-full text-sm" id="rep-recup-list"></table></div>
+                </div>
+              </section>
+
+              <!-- ============ ALUMNO ============ -->
+              <section id="rep-tab-alumno" class="space-y-6 hidden">
+                <div class="rep-card p-6 no-print">
+                  <h3 class="text-lg font-bold mb-3">Buscar alumno</h3>
+                  <input id="rep-search" type="search" placeholder="Nombre, apellido, correo, N° de ID, escuela o código de certificado…" class="w-full border border-slate-300 rounded-lg px-4 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500">
+                  <p class="text-xs text-slate-500 mt-2">Busca en todos los cursos y años. Hacé clic en un alumno para ver sus notas, evaluaciones, certificado y recorrido.</p>
+                  <div class="overflow-x-auto mt-4"><table class="w-full text-sm" id="rep-search-results"></table></div>
+                </div>
+                <div id="rep-student-detail" class="space-y-6"></div>
+              </section>
+
+              <!-- ============ CERTIFICADOS ============ -->
+              <section id="rep-tab-certificados" class="space-y-6 hidden">
+                <p class="text-sm text-slate-500">Códigos de certificación registrados en el sistema (Excel de certificados) y el alumno del histórico al que corresponde cada uno. Los marcados con "Revisar" se vincularon automáticamente pero conviene confirmarlos.</p>
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-4" id="rep-cert-kpis"></div>
+                <div class="rep-card p-6">
+                  <div class="flex flex-col md:flex-row md:justify-between md:items-center gap-3 mb-4">
+                    <h3 class="text-lg font-bold" id="rep-cert-title">Certificados</h3>
+                    <div class="no-print flex flex-wrap gap-2">
+                      <input id="rep-cert-q" type="search" placeholder="Código, nombre, correo…" class="border border-slate-300 rounded-lg px-3 py-1.5 text-sm bg-white">
+                      <select id="rep-cert-school" class="border border-slate-300 rounded-lg px-3 py-1.5 text-sm bg-white"></select>
+                      <select id="rep-cert-year" class="border border-slate-300 rounded-lg px-3 py-1.5 text-sm bg-white"></select>
+                      <select id="rep-cert-estado" class="border border-slate-300 rounded-lg px-3 py-1.5 text-sm bg-white">
+                        <option value="all">Todos</option><option value="vinculado">Vinculados</option><option value="sin">Sin vincular</option>
+                      </select>
+                      <button onclick="repDownloadCertsCSV()" class="px-4 py-1.5 rounded-lg text-sm font-semibold bg-emerald-600 text-white">Descargar CSV</button>
+                    </div>
+                  </div>
+                  <div class="overflow-x-auto"><table class="w-full text-sm" id="rep-cert-table"></table></div>
+                </div>
+              </section>
+
+              </div>
+            </div>
+          </div>
+        </div>
+
         <!-- USUARIOS TAB (GESTIÓN DE USUARIOS Y ACCESOS) -->
         <div id="content-usuarios" class="hidden space-y-6">
           
@@ -1594,7 +1838,7 @@ if (db.cronogramas && Array.isArray(db.cronogramas)) {
     function switchTab(tabId) {
       if (typeof closeSidebar === 'function') closeSidebar();
       const canSeeAllTabs = currentRole === 'coordinador' || currentRole === 'veedor';
-      if (!canSeeAllTabs && (tabId === 'escuelas' || tabId === 'usuarios')) {
+      if (!canSeeAllTabs && (tabId === 'escuelas' || tabId === 'usuarios' || tabId === 'reportes')) {
         showToast("⚠️ Acceso restringido a Coordinación General o Veedores.");
         tabId = 'dashboard';
       }
@@ -1608,9 +1852,10 @@ if (db.cronogramas && Array.isArray(db.cronogramas)) {
       document.getElementById('content-calificaciones').classList.add('hidden');
       document.getElementById('content-logistica').classList.add('hidden');
       document.getElementById('content-usuarios').classList.add('hidden');
+      document.getElementById('content-reportes').classList.add('hidden');
       
       // Desactivar clases activas de la barra de navegación
-      const navLinks = ['dashboard', 'cursos', 'cronogramas', 'escuelas', 'calificaciones', 'logistica', 'usuarios'];
+      const navLinks = ['dashboard', 'cursos', 'cronogramas', 'escuelas', 'calificaciones', 'logistica', 'usuarios', 'reportes'];
       navLinks.forEach(lnk => {
         const el = document.getElementById(`nav-${lnk}`);
         if (el) {
@@ -1635,13 +1880,15 @@ if (db.cronogramas && Array.isArray(db.cronogramas)) {
         'escuelas': { t: 'Panel del Coordinador - ABM Escuelas', s: 'Gestión y alta de instituciones educativas asociadas.' },
         'calificaciones': { t: 'Carga de Notas y Asistencia', s: 'Ingreso rápido de calificaciones y control diario de presentismo por parte del docente.' },
         'logistica': { t: 'Panel de Logística de Transporte', s: 'Días de cursada, asignación de comedores y planificación de traslados.' },
-        'usuarios': { t: 'Gestión de Usuarios & Control de Accesos', s: 'Asigna y administra roles para Coordinadores Generales, Coordinadores de Escuela y Docentes ETRR.' }
+        'usuarios': { t: 'Gestión de Usuarios & Control de Accesos', s: 'Asigna y administra roles para Coordinadores Generales, Coordinadores de Escuela y Docentes ETRR.' },
+        'reportes': { t: 'Reportes Históricos de Certificación', s: 'Notas, recuperatorios, nóminas y códigos de certificación de todas las cohortes, por escuela y curso.' }
       };
       
       document.getElementById('page-title').innerText = titulos[tabId] ? titulos[tabId].t : 'Sistema Gen Técnico';
       document.getElementById('page-subtitle').innerText = titulos[tabId] ? titulos[tabId].s : '';
 
       renderAll();
+      if (tabId === 'reportes' && typeof renderReportes === 'function') renderReportes();
     }
 
     function updateSimulatedRole(roleVal) {
@@ -1672,8 +1919,10 @@ if (db.cronogramas && Array.isArray(db.cronogramas)) {
 
       if (navEscuelas) navEscuelas.style.display = canSeeAllTabs ? "flex" : "none";
       if (navUsuarios) navUsuarios.style.display = canSeeAllTabs ? "flex" : "none";
+      const navReportes = document.getElementById("nav-reportes");
+      if (navReportes) navReportes.style.display = canSeeAllTabs ? "flex" : "none";
 
-      if (!canSeeAllTabs && (activeTab === "escuelas" || activeTab === "usuarios")) {
+      if (!canSeeAllTabs && (activeTab === "escuelas" || activeTab === "usuarios" || activeTab === "reportes")) {
         activeTab = "dashboard";
       }
 

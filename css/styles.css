@@ -95,3 +95,50 @@ body {
     padding-top: env(safe-area-inset-top);
   }
 }
+
+/* =================================================================
+   REPORTES HISTÓRICOS (réplica del Dashboard de Certificaciones)
+   Panel claro dentro de la app, igual al reporte original.
+   ================================================================= */
+#content-reportes .rep-root {
+  background: #f1f5f9;
+  color: #1e293b;
+  border-radius: 1rem;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+#content-reportes .rep-header { background: #0f172a; padding: 1rem 1.5rem; }
+#content-reportes .rep-main { padding: 1rem; }
+@media (min-width: 768px) { #content-reportes .rep-main { padding: 1.5rem; } }
+#content-reportes .rep-card { background: #fff; border-radius: 1rem; box-shadow: 0 1px 3px rgba(15, 23, 42, .08); color: #1e293b; }
+#content-reportes .rep-tab { padding: .45rem .9rem; border-radius: .6rem; font-weight: 600; font-size: .85rem; color: #cbd5e1; }
+#content-reportes .rep-tab:hover { background: #1e293b; }
+#content-reportes .rep-tab.active { background: #2563eb; color: #fff; }
+#content-reportes .rep-badge { display: inline-block; padding: .1rem .55rem; border-radius: 999px; font-size: .72rem; font-weight: 600; white-space: nowrap; }
+#content-reportes .rep-clickable { cursor: pointer; }
+#content-reportes th { font-weight: 600; }
+#content-reportes .rep-dark-input { background: #1e293b; border: 1px solid #334155; border-radius: .5rem; padding: .3rem .6rem; color: #fff; font-size: .85rem; }
+#content-reportes .rep-root input:not(.rep-dark-input), #content-reportes .rep-root select:not(.rep-dark-input) { color: #1e293b; }
+/* El tema claro de la app no debe alterar el panel del reporte */
+#content-reportes .text-white { color: #fff !important; }
+#content-reportes .rep-header .text-slate-300 { color: #cbd5e1 !important; }
+#content-reportes .rep-header .text-slate-400 { color: #94a3b8 !important; }
+#content-reportes .rep-card h3, #content-reportes .rep-card h4 { color: #1e293b !important; }
+body.light-theme #content-reportes .rep-dark-input { background: #1e293b !important; color: #fff !important; border-color: #334155 !important; }
+body.light-theme #content-reportes .rep-root input:not(.rep-dark-input),
+body.light-theme #content-reportes .rep-root select:not(.rep-dark-input) { background: #fff !important; color: #1e293b !important; border-color: #cbd5e1 !important; }
+
+@media print {
+  html:has(body.rep-print), body.rep-print { background: #fff !important; color: #1e293b !important; }
+  body.rep-print aside,
+  body.rep-print main > header,
+  body.rep-print main > *:not(:has(#content-reportes)),
+  body.rep-print main > div > *:not(#content-reportes),
+  body.rep-print #content-reportes .no-print { display: none !important; }
+  body.rep-print #app-layout, body.rep-print main {
+    display: block !important; max-height: none !important; overflow: visible !important; padding: 0 !important;
+  }
+  body.rep-print #content-reportes .rep-root { border: none; border-radius: 0; background: #fff; }
+  body.rep-print #content-reportes .rep-card { box-shadow: none; border: 1px solid #e2e8f0; break-inside: avoid; }
+  body.rep-print #content-reportes section.hidden { display: none !important; }
+}

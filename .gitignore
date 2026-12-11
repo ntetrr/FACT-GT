@@ -12,3 +12,7 @@ node_modules/
 *.swo
 .DS_Store
 Thumbs.db
+
+# Datos personales de alumnos: se importan desde el sistema, nunca se publican
+reporte_dashboard.html
+Certificados Festo.xlsx

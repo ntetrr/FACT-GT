@@ -4,7 +4,7 @@
 // IMPORTANTE: subir el número de CACHE cada vez que cambie un asset del shell.
 // =================================================================
 
-const CACHE = 'gt-shell-v1';
+const CACHE = 'gt-shell-v2';
 
 const SHELL = [
   './',
@@ -12,6 +12,7 @@ const SHELL = [
   './css/styles.css',
   './js/db.js',
   './js/firebase-config.js',
+  './js/reportes.js',
   './acreditation.js',
   './manifest.webmanifest',
   './icons/icon-192.png',
