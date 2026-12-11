@@ -4,7 +4,7 @@
 // IMPORTANTE: subir el número de CACHE cada vez que cambie un asset del shell.
 // =================================================================
 
-const CACHE = 'gt-shell-v2';
+const CACHE = 'gt-shell-v3';
 
 const SHELL = [
   './',
