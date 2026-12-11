@@ -527,6 +527,18 @@ function repMissingSchools() {
   });
   return [...out.values()].filter(o => o.n);
 }
+// Aviso en Gestión Escuelas cuando falta una escuela que tiene alumnos o histórico
+function repSchoolsBanner() {
+  const el = document.getElementById('schools-missing-banner');
+  if (!el) return;
+  if (!repCanEdit()) { el.classList.add('hidden'); return; }
+  if (!REP.loaded && !REP.loading && repFs()) { repLoad().then(() => repSchoolsBanner()).catch(() => {}); }
+  const miss = repMissingSchools();
+  el.classList.toggle('hidden', !miss.length);
+  if (miss.length) el.innerHTML = `<b>⚠️ Falta${miss.length > 1 ? 'n' : ''} escuela${miss.length > 1 ? 's' : ''}: ${miss.map(o => `ET${o.n} de ${REP_CITY[o.n] || 'Zárate'} (${(o.alumnos || 0) + (o.pendientes || 0)} alumnos/cursos)`).join(', ')}.</b>
+    Sus alumnos están en el sistema pero la escuela no figura en la lista.
+    <button onclick="repRestoreSchools()" class="ml-2 mt-2 md:mt-0 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold">Restaurar escuela${miss.length > 1 ? 's' : ''} y alumnos</button>`;
+}
 async function repRestoreSchools() {
   if (!repCanEdit()) return;
   const fs = repFs(); if (!fs) return repToast('⚠️ Sin conexión con Firebase.');

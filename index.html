@@ -1050,6 +1050,7 @@
                 </div>
               </div>
 
+              <div id="schools-missing-banner" class="hidden mt-4 bg-amber-500/10 border border-amber-500/40 text-amber-200 rounded-xl p-4 text-sm"></div>
               <div id="schools-list-container" class="mt-4 grid grid-cols-1 md:grid-cols-2 gap-4">
                 <!-- Tarjetas dinámicas de escuelas -->
               </div>
@@ -2749,6 +2750,7 @@ if (db.cronogramas && Array.isArray(db.cronogramas)) {
       container.innerHTML = "";
 
       const escuelasFiltradas = getScopedSchools();
+      if (typeof repSchoolsBanner === 'function') repSchoolsBanner();
 
       escuelasFiltradas.forEach(esc => {
         if (!esc) return;
